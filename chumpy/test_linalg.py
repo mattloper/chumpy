@@ -142,6 +142,47 @@ class TestLinalg(unittest.TestCase):
         ratio = diff_emp / diff_pred
         #print ratio
         self.assertTrue(np.max(np.abs(ratio - 1.)) < 1e-2)
+
+    def test_svd_stacked(self):
+        from .linalg import Svd
+        eps = 1e-6
+        rng = np.random.RandomState(42)
+
+        for shp, idx in [((3, 5, 3), 10), ((2, 3, 5), 7), ((2, 2, 4, 3), 15)]:
+            raw = rng.randn(*shp)
+            raw[..., :, 1] *= 2.0
+            raw[..., :, 2] *= 4.0
+            raw = raw.copy()
+
+            data = Ch(raw)
+            data2 = Ch(raw.copy())
+            data2_arr = data2.r.copy()
+            data2_arr.ravel()[idx] += eps
+            data2 = Ch(data2_arr)
+
+            svdu, svdd, svdvt = Svd(x=data)
+            svdu2, svdd2, svdvt2 = Svd(x=data2)
+
+            s_ref = np.linalg.svd(raw, full_matrices=False, compute_uv=False)
+            np.testing.assert_allclose(svdd.r, s_ref, atol=1e-12)
+            recon = np.matmul(svdu.r * svdd.r[..., None, :], svdvt.r)
+            np.testing.assert_allclose(recon, raw, atol=1e-12)
+
+            for ch_out, out1, out2 in [
+                (svdd, svdd.r, svdd2.r),
+                (svdvt, svdvt.r, svdvt2.r),
+                (svdu, svdu.r, svdu2.r),
+            ]:
+                diff_emp = (out2 - out1) / eps
+                diff_pred = ch_out.dr_wrt(data)[:, idx]
+                if hasattr(diff_pred, 'toarray'):
+                    diff_pred = diff_pred.toarray()
+                diff_pred = diff_pred.reshape(diff_emp.shape)
+                np.testing.assert_allclose(diff_pred, diff_emp, rtol=1e-3, atol=1e-6)
+
+            u_raw, d_raw, vt_raw = Svd(raw)
+            np.testing.assert_allclose(d_raw.r, s_ref, atol=1e-12)
+            self.assertIsNotNone(u_raw.dr_wrt(d_raw.x))
         
         
     def test_det(self):

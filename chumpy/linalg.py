@@ -17,7 +17,7 @@ from .ch_ops import NanDivide
 from .ch_ops import asarray as ch_asarray
 from .ch_ops import sqrt as ch_sqrt
 from .ch_ops import sum as ch_sum
-from .reordering import concatenate as ch_concatenate
+from .reordering import concatenate as ch_concatenate, swapaxes
 from .ch_random import randn as ch_random_randn
 from .utils import row, col
 
@@ -64,19 +64,20 @@ def Svd(x, full_matrices=0, compute_uv=1):
     if compute_uv != 1:
         raise Exception('compute_uv must be 1')
         
-    need_transpose = x.shape[0] < x.shape[1]
+    x = ch_asarray(x)
+    need_transpose = x.shape[-2] < x.shape[-1]
     
     if need_transpose:
-        x = x.T
+        x = x.T if x.ndim == 2 else swapaxes(x, -1, -2)
         
     svd_d = SvdD(x=x)
     svd_v = SvdV(x=x, svd_d=svd_d)
     svd_u = SvdU(x=x, svd_d=svd_d, svd_v=svd_v)
 
     if need_transpose:
-        return svd_v, svd_d, svd_u.T
+        return svd_v, svd_d, (svd_u.T if x.ndim == 2 else swapaxes(svd_u, -1, -2))
     else:
-        return svd_u, svd_d, svd_v.T
+        return svd_u, svd_d, (svd_v.T if x.ndim == 2 else swapaxes(svd_v, -1, -2))
 
     
 class Pinv(Ch):
@@ -175,13 +176,39 @@ class Inv(Ch):
         return result
 
 
+def _svdv_dr_2d(U, _D, V, M, N):
+    mxsz = max(M, N)
+    D = np.zeros(mxsz)
+    D[:_D.size] = _D
+
+    omega = np.zeros((M, N, N, N))
+    assert(M >= N)
+
+    for i in range(M):
+        for j in range(N):
+            for k in range(N):
+                for l in range(k+1, N):
+                    mtx = np.array([
+                        [D[l], D[k]],
+                        [D[k], D[l]]])
+
+                    rhs = np.array([U[i, k]*V[j, l], -U[i, l]*V[j, k]])
+                    result = np.linalg.solve(mtx, rhs)
+
+                    omega[i, j, k, l] = result[1]
+                    omega[i, j, l, k] = -result[1]
+
+    assert(V.shape[1] == omega.shape[2])
+    return np.einsum('ak,ijkl->alij', -V, omega).reshape((V.size, M * N))
+
+
 class SvdD(Ch):
     dterms = 'x'
 
     @depends_on('x')
     def UDV(self):
         result = np.linalg.svd(self.x.r, full_matrices=False)
-        result = [result[0], result[1], result[2].T]
+        result = [result[0], result[1], np.swapaxes(result[2], -1, -2)]
         result[1][np.abs(result[1]) < np.spacing(1)] = 0.
         return result
     
@@ -194,12 +221,23 @@ class SvdD(Ch):
         
         u, d, v = self.UDV
         shp = self.x.r.shape
-        u = u[:shp[0], :shp[1]]
-        v = v[:shp[1], :d.size]
-        
-        result = np.einsum('ik,jk->kij', u, v)
-        result = result.reshape((result.shape[0], -1))
-        return result
+        if self.x.r.ndim <= 2:
+            u = u[:shp[0], :shp[1]]
+            v = v[:shp[1], :d.size]
+
+            result = np.einsum('ik,jk->kij', u, v)
+            result = result.reshape((result.shape[0], -1))
+            return result
+
+        m, n = shp[-2], shp[-1]
+        k = d.shape[-1]
+        u_flat = u.reshape((-1, m, k))
+        v_flat = v.reshape((-1, n, k))
+        jacs = [
+            np.einsum('ik,jk->kij', u_flat[idx], v_flat[idx]).reshape((k, m * n))
+            for idx in range(u_flat.shape[0])
+        ]
+        return sp.block_diag(jacs, format='csc')
     
     
 class SvdV(Ch):
@@ -214,38 +252,20 @@ class SvdV(Ch):
             return
         
         U,_D,V = self.svd_d.UDV
-        
         shp = self.svd_d.x.r.shape
-        mxsz = max(shp[0], shp[1])
-        #mnsz = min(shp[0], shp[1])
-        D = np.zeros(mxsz)
-        D[:_D.size] = _D
+        if self.svd_d.x.r.ndim <= 2:
+            return _svdv_dr_2d(U, _D, V, shp[0], shp[1])
 
-        omega = np.zeros((shp[0], shp[1], shp[1], shp[1]))
-
-        M = shp[0]
-        N = shp[1]
-        
-        assert(M >= N)
-        
-        for i in range(shp[0]):
-            for j in range(shp[1]):
-                for k in range(N):
-                    for l in range(k+1, N):
-                        mtx = np.array([
-                            [D[l],D[k]],
-                            [D[k],D[l]]])
-                    
-                        rhs = np.array([U[i,k]*V[j,l], -U[i,l]*V[j,k]])
-                        result = np.linalg.solve(mtx, rhs)
-                        
-                        omega[i,j,k,l] =  result[1]
-                        omega[i,j,l,k] = -result[1]
-                   
-        #print 'v size is %s' % (str(V.shape),)
-        #print 'v omega size is %s' % (str(omega.shape),)
-        assert(V.shape[1] == omega.shape[2])
-        return np.einsum('ak,ijkl->alij', -V, omega).reshape((self.r.size, wrt.r.size))
+        m, n = shp[-2], shp[-1]
+        k = _D.shape[-1]
+        U_flat = U.reshape((-1, m, k))
+        D_flat = _D.reshape((-1, k))
+        V_flat = V.reshape((-1, n, k))
+        jacs = [
+            _svdv_dr_2d(U_flat[idx], D_flat[idx], V_flat[idx], m, n)
+            for idx in range(U_flat.shape[0])
+        ]
+        return sp.block_diag(jacs, format='csc')
         
         
 class SvdU(Ch):
@@ -256,17 +276,52 @@ class SvdU(Ch):
         return self.svd_d.UDV[0]
     
     def compute_dr_wrt(self, wrt):
-        if wrt is self.x:
-            # return (
-            #     self.svd_d.x.dot(self.svd_v)
-            #     /
-            #     self.svd_d.reshape((1,-1))
-            #     ).dr_wrt(self.svd_d.x)
+        if wrt is not self.x:
+            return
+        if self.svd_d.x.r.ndim <= 2:
             return (
                 NanDivide(
                     self.svd_d.x.dot(self.svd_v),
                     self.svd_d.reshape((1,-1)))
                 ).dr_wrt(self.svd_d.x)
+
+        shp = self.svd_d.x.r.shape
+        m, n = shp[-2], shp[-1]
+        U, D, V = self.svd_d.UDV
+        k = D.shape[-1]
+        X_flat = self.svd_d.x.r.reshape((-1, m, n))
+        U_flat = U.reshape((-1, m, k))
+        D_flat = D.reshape((-1, k))
+        V_flat = V.reshape((-1, n, k))
+        dD = self.svd_d.dr_wrt(self.svd_d.x)
+        dV = self.svd_v.dr_wrt(self.svd_d.x)
+        if sp.issparse(dD):
+            dD = dD.tocsc()
+        if sp.issparse(dV):
+            dV = dV.tocsc()
+
+        jacs = []
+        for idx in range(X_flat.shape[0]):
+            x_i = X_flat[idx]
+            u_i = U_flat[idx]
+            d_i = D_flat[idx]
+            v_i = V_flat[idx]
+            c0, c1 = idx * m * n, (idx + 1) * m * n
+            dD_i = dD[:, c0:c1][idx * k:(idx + 1) * k, :]
+            dV_i = dV[:, c0:c1][idx * n * k:(idx + 1) * n * k, :]
+            dD_i = dD_i.toarray() if sp.issparse(dD_i) else np.asarray(dD_i)
+            dV_i = dV_i.toarray() if sp.issparse(dV_i) else np.asarray(dV_i)
+
+            inv_d = np.zeros_like(d_i)
+            nz = d_i != 0
+            inv_d[nz] = 1.0 / d_i[nz]
+
+            dXV = np.kron(np.eye(m), v_i.T) + np.kron(x_i, np.eye(k)).dot(dV_i)
+            jac_i = np.tile(inv_d, m)[:, None] * dXV
+            u_scaled = (u_i * inv_d[None, :]).reshape((m, k, 1))
+            jac_i = jac_i - (u_scaled * dD_i[None, :, :]).reshape((m * k, m * n))
+            jacs.append(jac_i)
+        return sp.block_diag(jacs, format='csc')
     
 
 inv = Inv
