@@ -615,6 +615,41 @@ class TestCh(unittest.TestCase):
                 # So we test only on entries where Theano is without NaN's    
                 without_nans = np.nonzero(np.logical_not(np.isnan(theano_derivative.flatten())))[0]
                 np.testing.assert_array_equal(theano_derivative.flatten()[without_nans], our_derivative.flatten()[without_nans])
+
+    def test_show_tree_with_debug(self):
+        import os
+        import subprocess
+        import webbrowser
+        from unittest.mock import patch
+        import chumpy
+
+        had_debug = hasattr(chumpy, 'DEBUG')
+        prev_debug = getattr(chumpy, 'DEBUG', False)
+        try:
+            chumpy.DEBUG = True
+            x1, x2, x3 = chumpy.array(10), chumpy.array(20), chumpy.array(30)
+            for _ in range(3):
+                x2 = x1 + x2 + x3
+            x2.dr_wrt(x1)
+            x2.dr_wrt(x3)
+            x1.label = 'x1'
+            x2.label = 'x2'
+            x3.label = 'x3'
+            with patch.object(subprocess, 'call', return_value=0) as mock_call, \
+                 patch.object(webbrowser, 'open', return_value=True) as mock_open:
+                x2.show_tree(cachelim=1e-4)
+                x2.show_tree()
+            self.assertEqual(mock_call.call_count, 2)
+            self.assertEqual(mock_open.call_count, 2)
+            for call in mock_call.call_args_list:
+                png_path = call[0][0][3]
+                if os.path.exists(png_path):
+                    os.unlink(png_path)
+        finally:
+            if had_debug:
+                chumpy.DEBUG = prev_debug
+            elif hasattr(chumpy, 'DEBUG'):
+                delattr(chumpy, 'DEBUG')
     
     
 if __name__ == '__main__':

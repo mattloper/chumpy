@@ -29,9 +29,34 @@ from functools import reduce
 DEBUG = False
 # Turn this on to make optimizations very chatty for debugging
 VERBOSE = False
+
+
+def _is_debug():
+    pkg = sys.modules.get(__package__) if __package__ else None
+    return bool(DEBUG or (pkg is not None and getattr(pkg, 'DEBUG', False)))
+
+
+def _render_dot_graph(dot_file_contents):
+    import subprocess
+    import tempfile
+    import webbrowser
+
+    dot_file = tempfile.NamedTemporaryFile(mode='w', delete=False)
+    try:
+        dot_file.write(dot_file_contents)
+        dot_file.close()
+        png_file = tempfile.NamedTemporaryFile(suffix='.png', delete=False)
+        png_file.close()
+        subprocess.call(['dot', '-Tpng', '-o', png_file.name, dot_file.name])
+    finally:
+        if os.path.exists(dot_file.name):
+            os.unlink(dot_file.name)
+    webbrowser.open('file://' + png_file.name)
+
+
 def pif(msg):
     # print-if-verbose.
-    if DEBUG or VERBOSE:
+    if _is_debug() or VERBOSE:
         sys.stdout.write(msg + '\n')
 
 _props_for_dict = weakref.WeakKeyDictionary()
@@ -98,7 +123,7 @@ class Ch(object):
         object.__setattr__(result, '_parents', weakref.WeakKeyDictionary())
         object.__setattr__(result, '_cache', {'r': None, 'drs': weakref.WeakKeyDictionary()})
 
-        if DEBUG:
+        if _is_debug():
             object.__setattr__(result, '_cache_info', {})
             object.__setattr__(result, '_status', 'new')
         
@@ -639,7 +664,7 @@ class Ch(object):
         except Exception as e:
             import sys, traceback
             traceback.print_exc(file=sys.stdout)
-            if DEBUG:
+            if _is_debug():
                 import pdb; pdb.post_mortem()
             else:
                 raise
@@ -734,7 +759,9 @@ class Ch(object):
         drs = []
 
         if wrt in self._cache['drs']:
-            if DEBUG:
+            if _is_debug():
+                if not hasattr(self, '_cache_info'):
+                    object.__setattr__(self, '_cache_info', {})
                 if wrt not in self._cache_info:
                     self._cache_info[wrt] = 0
                 self._cache_info[wrt] +=1
@@ -746,7 +773,7 @@ class Ch(object):
         if direct_dr is not None:
             drs.append(direct_dr)    
 
-        if DEBUG:
+        if _is_debug():
             self._status = 'pending'
         
         propnames = set(_props_for(self.__class__))
@@ -820,7 +847,7 @@ class Ch(object):
         if len(list(self._parents.keys())) != 1:
             self._cache['drs'][wrt] = result
 
-        if DEBUG:
+        if _is_debug():
             self._status = 'done'
         
         if getattr(self, '_make_dense', False) and sp.issparse(result):
@@ -868,7 +895,7 @@ class Ch(object):
         import tempfile
         import subprocess
 
-        assert DEBUG, "Please use dr tree visualization functions in debug mode"
+        assert _is_debug(), "Please use dr tree visualization functions in debug mode"
 
         cache_path = os.path.abspath('profiles')
         def string_for(self, my_name):
@@ -957,10 +984,7 @@ class Ch(object):
         self.loop_children_do(self.reset_flag)
 
     def show_tree_wrt(self, wrt):
-        import tempfile
-        import subprocess
-
-        assert DEBUG, "Please use dr tree visualization functions in debug mode"
+        assert _is_debug(), "Please use dr tree visualization functions in debug mode"
 
         def string_for(self, my_name, wrt):
             if hasattr(self, 'label'):
@@ -993,20 +1017,11 @@ class Ch(object):
             
         
         dot_file_contents = 'digraph G {\n%s\n}' % '\n'.join(list(set(string_for(self, 'root', wrt))))
-        dot_file = tempfile.NamedTemporaryFile()
-        dot_file.write(dot_file_contents)
-        dot_file.flush()
-        png_file = tempfile.NamedTemporaryFile(suffix='.png', delete=False)
-        subprocess.call(['dot', '-Tpng', '-o', png_file.name, dot_file.name])
-        import webbrowser
-        webbrowser.open('file://' + png_file.name)
+        _render_dot_graph(dot_file_contents)
     
     def show_tree(self, cachelim=np.inf):
         """Cachelim is in Mb. For any cached jacobians above cachelim, they are also added to the graph. """
-        import tempfile
-        import subprocess
-
-        assert DEBUG, "Please use dr tree visualization functions in debug mode"
+        assert _is_debug(), "Please use dr tree visualization functions in debug mode"
 
         def string_for(self, my_name):
             if hasattr(self, 'label'):
@@ -1074,15 +1089,13 @@ class Ch(object):
                         sz /= 1024
                         unit = 'T'
                         
-                    dot_file_contents = re.sub('<<<%s>>>' % s, '#%02x%02x%02x",label="%d%s' % (szpct*255, 0, (1-szpct)*255, sz, unit), dot_file_contents)
+                    dot_file_contents = re.sub(
+                        '<<<%s>>>' % s,
+                        '#%02x%02x%02x",label="%d%s' % (int(szpct*255), 0, int((1-szpct)*255), sz, unit),
+                        dot_file_contents,
+                    )
 
-        dot_file = tempfile.NamedTemporaryFile()
-        dot_file.write(dot_file_contents)
-        dot_file.flush()
-        png_file = tempfile.NamedTemporaryFile(suffix='.png', delete=False)
-        subprocess.call(['dot', '-Tpng', '-o', png_file.name, dot_file.name])
-        import webbrowser
-        webbrowser.open('file://' + png_file.name)
+        _render_dot_graph(dot_file_contents)
 
 
     def tree_iterator(self, visited=None, path=None):

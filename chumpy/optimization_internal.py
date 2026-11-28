@@ -400,7 +400,7 @@ def minimize_dogleg(obj, free_variables, on_step=None,
     state.p = obj.x.r
 
     #inject profiler if in DEBUG mode
-    if ch.DEBUG:
+    if ch._is_debug():
         from .monitor import DrWrtProfiler
         obj.profiler = DrWrtProfiler(obj)
 
