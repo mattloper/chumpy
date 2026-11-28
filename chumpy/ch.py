@@ -657,7 +657,7 @@ class Ch(object):
         if direct_dr != None:
             drs.append(self._superdot(lhs, direct_dr))
 
-        for k in set(self.dterms):
+        for k in sorted(set(self.dterms)):
             p = self.__dict__[k]
 
             if hasattr(p, 'dterms') and p is not wrt and p.is_dr_wrt(wrt):
@@ -695,7 +695,7 @@ class Ch(object):
         if direct_dr is not None:
             drs.append(direct_dr)
 
-        for k in set(self.dterms):
+        for k in sorted(set(self.dterms)):
             p = getattr(self, k) # self.__dict__[k]
             if hasattr(p, 'dterms') and p is not wrt: # and p.is_dr_wrt(wrt):
                 lhs_for_child = self.compute_lop(p, lhs)
@@ -750,7 +750,7 @@ class Ch(object):
             self._status = 'pending'
         
         propnames = set(_props_for(self.__class__))
-        for k in set(self.dterms).intersection(propnames.union(set(self.__dict__.keys()))):
+        for k in sorted(set(self.dterms).intersection(propnames.union(set(self.__dict__.keys())))):
 
             p = getattr(self, k)
 
