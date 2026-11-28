@@ -615,6 +615,44 @@ class TestCh(unittest.TestCase):
                 # So we test only on entries where Theano is without NaN's    
                 without_nans = np.nonzero(np.logical_not(np.isnan(theano_derivative.flatten())))[0]
                 np.testing.assert_array_equal(theano_derivative.flatten()[without_nans], our_derivative.flatten()[without_nans])
+
+    def test_deterministic_jacobian_order(self):
+        import os
+        import subprocess
+        import sys
+
+        script = (
+            "import chumpy as ch\n"
+            "order = []\n"
+            "class Recorder(ch.Ch):\n"
+            "    dterms = ('x',)\n"
+            "    terms = ('name',)\n"
+            "    def compute_r(self):\n"
+            "        return self.x.r\n"
+            "    def compute_dr_wrt(self, wrt):\n"
+            "        if wrt is self.x:\n"
+            "            order.append(self.name)\n"
+            "            return 1.0\n"
+            "class MultiTerm(ch.Ch):\n"
+            "    dterms = ('t_a', 't_b', 't_c', 't_d', 't_e', 't_f')\n"
+            "    def compute_r(self):\n"
+            "        return sum(getattr(self, k).r for k in self.dterms)\n"
+            "    def compute_dr_wrt(self, wrt):\n"
+            "        if any(wrt is getattr(self, k) for k in self.dterms):\n"
+            "            return 1.0\n"
+            "x = ch.Ch(1.0)\n"
+            "m = MultiTerm(**{k: Recorder(x=x, name=k) for k in MultiTerm.dterms})\n"
+            "m.dr_wrt(x)\n"
+            "print(','.join(order))\n"
+        )
+        orders = set()
+        for seed in ('1', '2', '3', '4'):
+            env = os.environ.copy()
+            env['PYTHONHASHSEED'] = seed
+            out = subprocess.check_output([sys.executable, '-c', script], env=env)
+            orders.add(out.decode().strip())
+        self.assertEqual(len(orders), 1)
+        self.assertEqual(next(iter(orders)), 't_a,t_b,t_c,t_d,t_e,t_f')
     
     
 if __name__ == '__main__':
