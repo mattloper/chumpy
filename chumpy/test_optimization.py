@@ -189,6 +189,24 @@ class TestOptimization(unittest.TestCase):
         np.testing.assert_array_equal(x1, x2)
         np.testing.assert_array_equal(y1, y2)
 
+    def test_newton_cg_madsen(self):
+        obj = Madsen(x=Ch(np.array((3., 1.))))
+        minimize(
+            fun=obj,
+            x0=[obj.x],
+            method='newton-cg',
+            options={'maxiter': 34, 'disp': False},
+        )
+        self.assertLess(np.sum(obj.r**2) / 2., 0.4)
+
+    def test_newton_cg_multiple_freevars(self):
+        x = ch.array([0.])
+        y = ch.array([0.])
+        obj = [x - 3., y - 4.]
+        minimize(fun=obj, x0=[x, y], method='newton-cg', options={'disp': False})
+        np.testing.assert_allclose(x.r, [3.], atol=1e-4)
+        np.testing.assert_allclose(y.r, [4.], atol=1e-4)
+
 
 suite = unittest.TestLoader().loadTestsFromTestCase(TestOptimization)
 
